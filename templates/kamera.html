@@ -228,15 +228,44 @@
         }
         setInterval(durumKontrol, 500);
 
+        function toggleDebug() {
+            fetch('/toggle_debug', { method: 'POST' })
+            .then(response => response.json())
+            .then(data => {
+                const btn = document.getElementById('debugBtn');
+                if(data.debug_modu) {
+                    btn.innerHTML = `<span class="material-symbols-outlined text-[18px]">bug_report</span> Geliştirici Modu: AÇIK`;
+                    btn.classList.add('bg-emerald-900', 'border-emerald-400', 'text-white');
+                    btn.classList.remove('bg-slate-800', 'border-emerald-500/30', 'text-emerald-400');
+                } else {
+                    btn.innerHTML = `<span class="material-symbols-outlined text-[18px]">bug_report</span> Geliştirici Modu: KAPALI`;
+                    btn.classList.add('bg-slate-800', 'border-emerald-500/30', 'text-emerald-400');
+                    btn.classList.remove('bg-emerald-900', 'border-emerald-400', 'text-white');
+                }
+            });
+        }
+
         function guncelleUI(data) {
             document.getElementById('tarif-baslik').innerHTML = `<span class="material-symbols-outlined text-[16px] text-emerald-600">skillet</span> ${data.tarif_adi}`;
             document.getElementById('adim-badge').innerText = `ADIM ${data.guncel_adim + 1} / ${data.toplam_adim}`;
-            document.getElementById('adim-metin').innerText = data.adim_metni;
+
+            // Adım metnini güncelle
+            let adimElementi = document.getElementById('adim-metin');
+            adimElementi.innerText = data.adim_metni;
+
+            // Yüz uzaklığına göre dinamik CSS (Taşmayı önleyen Font-Size yöntemi)
+            if (data.font_scale) {
+                // Varsayılan font boyutu (text-lg) yaklaşık 18px'dir.
+                let yeniBoyut = 18 * data.font_scale;
+                adimElementi.style.fontSize = `${yeniBoyut}px`;
+                adimElementi.style.lineHeight = '1.4'; // Yazı büyüdüğünde satırlar birbirine girmesin
+                adimElementi.style.transition = 'font-size 0.3s ease-out';
+            }
 
             let yuzde = ((data.guncel_adim + 1) / data.toplam_adim) * 100;
             document.getElementById('progress-bar').style.width = yuzde + '%';
 
-            // Yeni Eklenen Malzemeler Güncellemesi
+            // Malzemeler
             if (data.malzemeler) {
                 let malzemeHTML = '';
                 data.malzemeler.forEach(m => {
@@ -249,6 +278,14 @@
             }
         }
     </script>
+
+    <!-- GELİŞTİRİCİ MODU BUTONU -->
+    <button id="debugBtn" onclick="toggleDebug()"
+        class="fixed bottom-6 right-6 z-50 bg-slate-800 text-emerald-400 px-4 py-2 rounded-xl font-mono text-sm border border-emerald-500/30 hover:bg-slate-700 transition-colors shadow-lg flex items-center gap-2">
+        <span class="material-symbols-outlined text-[18px]">bug_report</span>
+        Geliştirici Modu: KAPALI
+    </button>
+
 </body>
 
 </html>
