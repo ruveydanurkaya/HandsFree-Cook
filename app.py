@@ -21,18 +21,20 @@ secili_tarif_index = 0
 guncel_adim = 0
 el_merkezde = True
 
-# Debug (Geliştirici) Modu ve Filtreler
+# Debug ve Durum Değişkenleri
 debug_modu_aktif = False
 yuz_alani_ortalama = 0.0
 yazi_olcegi = 1.0
 
-# MediaPipe Kurulumları
+# Zamanlayıcı Durumu ve Pinch Kilit Mekanizması
+zamanlayici_calisiyor = False
+pinch_kilitli = False
+
 mp_hands = mp.solutions.hands
 hands = mp_hands.Hands(max_num_hands=1, min_detection_confidence=0.7)
 mp_face_detection = mp.solutions.face_detection
 face_detection = mp_face_detection.FaceDetection(min_detection_confidence=0.7)
 
-# --- DEBUG MODU AÇMA/KAPAMA UCU ---
 @app.route('/toggle_debug', methods=['POST'])
 def toggle_debug():
     global debug_modu_aktif
@@ -57,43 +59,56 @@ def index():
 
 @app.route('/kamera/<int:tarif_id>')
 def kamera(tarif_id):
-    global secili_tarif_index, guncel_adim
+    global secili_tarif_index, guncel_adim, zamanlayici_calisiyor
     secili_tarif_index = tarif_id
     guncel_adim = 0
+    zamanlayici_calisiyor = False
     tarifler_listesi = df.to_dict('records')
     return render_template('kamera.html', tarifler=tarifler_listesi)
 
 @app.route('/set_recipe/<int:index>')
 def set_recipe(index):
-    global secili_tarif_index, guncel_adim
+    global secili_tarif_index, guncel_adim, zamanlayici_calisiyor
     secili_tarif_index = index
     guncel_adim = 0
+    zamanlayici_calisiyor = False
     return get_status()
 
 @app.route('/get_status')
 def get_status():
-    global yazi_olcegi
-    tarif_adi = str(df.iloc[secili_tarif_index]['tarif_adi'])
-    tarif_suresi = int(df.iloc[secili_tarif_index]['sure'])
-    tarif_adimlari = ast.literal_eval(df.iloc[secili_tarif_index]['adimlar'])
-    malzemeler = ast.literal_eval(df.iloc[secili_tarif_index]['malzemeler'])
+    global yazi_olcegi, zamanlayici_calisiyor
+    tarif_row = df.iloc[secili_tarif_index]
+    tarif_adi = str(tarif_row['tarif_adi'])
+    tarif_suresi = int(tarif_row['sure'])
+    
+    # Pişirme süresi varsa al, yoksa genel hazırlık süresini kullan
+    if 'pisirme_suresi' in df.columns and pd.notna(tarif_row['pisirme_suresi']):
+        pisirme_suresi = int(tarif_row['pisirme_suresi'])
+    else:
+        pisirme_suresi = tarif_suresi
+
+    tarif_adimlari = ast.literal_eval(str(tarif_row['adimlar']))
+    malzemeler = ast.literal_eval(str(tarif_row['malzemeler']))
+    
     return jsonify({
+        'secili_index': secili_tarif_index,
         'tarif_adi': tarif_adi,
         'sure': tarif_suresi,
+        'pisirme_suresi': pisirme_suresi,
         'guncel_adim': guncel_adim,
         'toplam_adim': len(tarif_adimlari),
         'adim_metni': tarif_adimlari[guncel_adim],
         'malzemeler': malzemeler,
-        'font_scale': yazi_olcegi
+        'font_scale': yazi_olcegi,
+        'zamanlayici_calisiyor': zamanlayici_calisiyor
     })
 
 def generate_frames():
-    global secili_tarif_index, guncel_adim, el_merkezde, yuz_alani_ortalama, yazi_olcegi, debug_modu_aktif
+    global secili_tarif_index, guncel_adim, el_merkezde, yuz_alani_ortalama, yazi_olcegi, debug_modu_aktif, zamanlayici_calisiyor, pinch_kilitli
     cap = cv2.VideoCapture(0)
     
-    # FPS ve İz (Trajectory) Değişkenleri
     pTime = 0
-    hareket_kuyrugu = deque(maxlen=20) # Son 20 karedeki parmak koordinatlarını tutar
+    hareket_kuyrugu = deque(maxlen=15)
     
     while True:
         success, frame = cap.read()
@@ -104,14 +119,13 @@ def generate_frames():
         h, w, c = frame.shape
         sol_sinir, sag_sinir = int(w * 0.20), int(w * 0.80)
         
-        # FPS Hesaplama (Matematiksel Performans)
         cTime = time.time()
         fps = 1 / (cTime - pTime) if (cTime - pTime) > 0 else 0
         pTime = cTime
         
         rgb_frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
         
-        # --- 1. KISIM: YÜZ TESPİTİ VE ÖLÇEKLENDİRME ---
+        # 1. YÜZ TESPİTİ
         face_results = face_detection.process(rgb_frame)
         en_buyuk_alan = 0
         
@@ -123,8 +137,6 @@ def generate_frames():
                 alan = fw * fh
                 if alan > en_buyuk_alan:
                     en_buyuk_alan = alan
-                
-                # Debug modu açıksa yüzü işaretle
                 if debug_modu_aktif:
                     cv2.rectangle(frame, (fx, fy), (fx+fw, fy+fh), (255, 150, 0), 2)
 
@@ -137,9 +149,9 @@ def generate_frames():
             hedef_olcek = 1.0 + max(0, min(0.7, (0.06 - yuz_orani) * 15))
             yazi_olcegi = round(hedef_olcek, 2)
 
-        # --- 2. KISIM: EL, ÖKLİD GEOMETRİSİ VE OPTİK İZ ---
+        # 2. EL VE PINCH (TIKLAMA)
         hand_results = hands.process(rgb_frame)
-        tarif_adimlari = ast.literal_eval(df.iloc[secili_tarif_index]['adimlar'])
+        tarif_adimlari = ast.literal_eval(str(df.iloc[secili_tarif_index]['adimlar']))
         
         ileri_parliyor = False
         geri_parliyor = False
@@ -148,38 +160,40 @@ def generate_frames():
         
         if hand_results.multi_hand_landmarks:
             for hand_landmarks in hand_results.multi_hand_landmarks:
-                # Koordinatları Al (İşaret ve Başparmak)
                 isaret_x = int(hand_landmarks.landmark[8].x * w)
                 isaret_y = int(hand_landmarks.landmark[8].y * h)
                 bas_x = int(hand_landmarks.landmark[4].x * w)
                 bas_y = int(hand_landmarks.landmark[4].y * h)
                 
-                # Sadece beyaz nokta göster (Normal Görünüm)
-                if not debug_modu_aktif:
-                    cv2.circle(frame, (isaret_x, isaret_y), 6, (255, 255, 255), -1)
+                mesafe = math.hypot(isaret_x - bas_x, isaret_y - bas_y)
                 
-                # === GELİŞTİRİCİ MATEMATİĞİ (SADECE DEBUG AÇIKSA) ===
+                if mesafe < 30:
+                    if not pinch_kilitli:
+                        zamanlayici_calisiyor = not zamanlayici_calisiyor
+                        pinch_kilitli = True
+                else:
+                    pinch_kilitli = False
+                
+                if not debug_modu_aktif:
+                    renk = (0, 255, 0) if mesafe < 30 else (255, 255, 255)
+                    cv2.circle(frame, (isaret_x, isaret_y), 6, renk, -1)
+                
                 if debug_modu_aktif:
-                    # 1. Optik İz (Trajectory - Zamansal Analiz)
                     hareket_kuyrugu.appendleft((isaret_x, isaret_y))
                     for i in range(1, len(hareket_kuyrugu)):
                         if hareket_kuyrugu[i - 1] is None or hareket_kuyrugu[i] is None:
                             continue
-                        kalinlik = int(np.sqrt(64 / float(i + 1)) * 2)
+                        kalinlik = int(np.sqrt(36 / float(i + 1)))
                         cv2.line(frame, hareket_kuyrugu[i - 1], hareket_kuyrugu[i], (0, 255, 255), kalinlik)
 
-                    # 2. Öklid Mesafesi ile Tıklama (Pinch) Analizi
-                    mesafe = math.hypot(isaret_x - bas_x, isaret_y - bas_y)
-                    cv2.circle(frame, (bas_x, bas_y), 8, (255, 0, 255), -1)
-                    cv2.circle(frame, (isaret_x, isaret_y), 8, (255, 0, 255), -1)
-                    cv2.line(frame, (bas_x, bas_y), (isaret_x, isaret_y), (255, 0, 255), 2)
+                    cv2.circle(frame, (bas_x, bas_y), 6, (255, 0, 255), -1)
+                    cv2.circle(frame, (isaret_x, isaret_y), 6, (255, 0, 255), -1)
+                    cv2.line(frame, (bas_x, bas_y), (isaret_x, isaret_y), (255, 0, 255), 1)
                     
-                    if mesafe < 30: # 30 pikselin altına inerse (Tıklama Eşiği)
+                    if mesafe < 30:
                         merkez_x, merkez_y = (bas_x + isaret_x) // 2, (bas_y + isaret_y) // 2
-                        cv2.circle(frame, (merkez_x, merkez_y), 15, (0, 255, 0), cv2.FILLED)
-                        cv2.putText(frame, "PINCH (TIKLAMA)!", (merkez_x - 50, merkez_y - 25), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
+                        cv2.circle(frame, (merkez_x, merkez_y), 10, (0, 255, 0), cv2.FILLED)
 
-                # --- STANDART SAYFA GEÇİŞ MANTIĞI ---
                 if isaret_x > sag_sinir:
                     ileri_parliyor = True
                     if el_merkezde and guncel_adim < len(tarif_adimlari) - 1:
@@ -193,9 +207,8 @@ def generate_frames():
                 else:
                     el_merkezde = True
         else:
-            hareket_kuyrugu.clear() # El kameradan çıkınca izi sıfırla
+            hareket_kuyrugu.clear()
 
-        # --- ARAYÜZ PARLAMALARI ---
         overlay = frame.copy()
         if geri_parliyor:
             cv2.rectangle(overlay, (0, 0), (sol_sinir, h), (0, 0, 255), -1)
@@ -204,24 +217,24 @@ def generate_frames():
             cv2.rectangle(overlay, (sag_sinir, 0), (w, h), (0, 255, 0), -1)
             cv2.addWeighted(overlay, 0.2, frame, 0.8, 0, dst=frame)
 
-        # --- HUD (HEADS-UP DISPLAY) SADECE DEBUG İÇİN KÜÇÜLTÜLMÜŞ VE SOL ALTA ALINMIŞ HALİ ---
+        # --- GELİŞTİRİLMİŞ & KÜÇÜLTÜLMÜŞ SOL ÜST HUD TABLOSU ---
         if debug_modu_aktif:
             hud_overlay = frame.copy()
-            # Kutu sol alt köşede, daha küçük ve kompakt (h: frame yüksekliği)
-            cv2.rectangle(hud_overlay, (10, h - 125), (210, h - 10), (0, 0, 0), -1)
-            cv2.addWeighted(hud_overlay, 0.5, frame, 0.5, 0, dst=frame) # %50 Saydam
+            # Ekranın sol üstüne fixed (10, 10) ve çok kompakt boyutlarda (170x105)
+            cv2.rectangle(hud_overlay, (10, 10), (180, 115), (0, 0, 0), -1)
+            cv2.addWeighted(hud_overlay, 0.5, frame, 0.5, 0, dst=frame)
             
-            cv2.putText(frame, "DEV HUD", (15, h - 105), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (0, 255, 255), 1)
-            cv2.putText(frame, f"FPS: {int(fps)}", (15, h - 85), cv2.FONT_HERSHEY_SIMPLEX, 0.4, (0, 255, 0), 1)
-            cv2.putText(frame, f"Face Ratio: {yuz_orani:.4f}", (15, h - 70), cv2.FONT_HERSHEY_SIMPLEX, 0.4, (0, 255, 0), 1)
-            cv2.putText(frame, f"Font Scale: {yazi_olcegi}x", (15, h - 55), cv2.FONT_HERSHEY_SIMPLEX, 0.4, (0, 255, 0), 1)
+            cv2.putText(frame, "DEV HUD", (15, 25), cv2.FONT_HERSHEY_SIMPLEX, 0.4, (0, 255, 255), 1)
+            cv2.putText(frame, f"FPS: {int(fps)}", (15, 40), cv2.FONT_HERSHEY_SIMPLEX, 0.35, (0, 255, 0), 1)
+            cv2.putText(frame, f"Timer: {'ON' if zamanlayici_calisiyor else 'OFF'}", (15, 53), cv2.FONT_HERSHEY_SIMPLEX, 0.35, (0, 255, 0), 1)
+            cv2.putText(frame, f"Font Scale: {yazi_olcegi}x", (15, 66), cv2.FONT_HERSHEY_SIMPLEX, 0.35, (0, 255, 0), 1)
             
             if hand_results.multi_hand_landmarks:
-                cv2.putText(frame, f"Hand: X:{isaret_x} Y:{isaret_y}", (15, h - 40), cv2.FONT_HERSHEY_SIMPLEX, 0.4, (0, 255, 0), 1)
-                cv2.putText(frame, f"Pinch: {int(mesafe)} px", (15, h - 25), cv2.FONT_HERSHEY_SIMPLEX, 0.4, (0, 255, 0), 1)
+                cv2.putText(frame, f"Hand: X:{isaret_x} Y:{isaret_y}", (15, 79), cv2.FONT_HERSHEY_SIMPLEX, 0.35, (0, 255, 0), 1)
+                cv2.putText(frame, f"Pinch: {int(mesafe)} px", (15, 92), cv2.FONT_HERSHEY_SIMPLEX, 0.35, (0, 255, 0), 1)
             else:
-                cv2.putText(frame, "Hand: Not Detected", (15, h - 40), cv2.FONT_HERSHEY_SIMPLEX, 0.4, (0, 0, 255), 1)
-                cv2.putText(frame, "Pinch: N/A", (15, h - 25), cv2.FONT_HERSHEY_SIMPLEX, 0.4, (0, 0, 255), 1)
+                cv2.putText(frame, "Hand: Not Detected", (15, 79), cv2.FONT_HERSHEY_SIMPLEX, 0.35, (0, 0, 255), 1)
+                cv2.putText(frame, "Pinch: N/A", (15, 92), cv2.FONT_HERSHEY_SIMPLEX, 0.35, (0, 0, 255), 1)
 
         ret, buffer = cv2.imencode('.jpg', frame)
         frame = buffer.tobytes()
