@@ -31,6 +31,8 @@ EL_MIN_GUVEN = 0.7
 
 mp_hands = mp.solutions.hands
 mp_face = mp.solutions.face_detection
+mp_face_mesh = mp.solutions.face_mesh
+YUZ_OVAL_NOKTALARI = sorted({i for kenar in mp_face_mesh.FACEMESH_FACE_OVAL for i in kenar})
 
 
 # ---------------------------------------------------------------------------
@@ -214,8 +216,10 @@ class Kamera:
                 return
             self.durum.kamera_ok = True
             with mp_hands.Hands(max_num_hands=1, min_detection_confidence=EL_MIN_GUVEN) as hands, \
-                 mp_face.FaceDetection(min_detection_confidence=YUZ_MIN_GUVEN) as face:
-                isleyici = KareIsleyici(self.durum, hands, face)
+                 mp_face.FaceDetection(min_detection_confidence=YUZ_MIN_GUVEN) as face, \
+                 mp_face_mesh.FaceMesh(max_num_faces=1, min_detection_confidence=YUZ_MIN_GUVEN,
+                                       min_tracking_confidence=0.5) as mesh:
+                isleyici = KareIsleyici(self.durum, hands, face, mesh)
                 while time.monotonic() - self.son_istek < BOSTA_ZAMAN_ASIMI:
                     ok, kare = cap.read()
                     if not ok:
@@ -233,8 +237,8 @@ class Kamera:
 # Kare işleme: yüz (yazı boyutu), el (kaydırma + pinch)
 # ---------------------------------------------------------------------------
 class KareIsleyici:
-    def __init__(self, durum, hands, face):
-        self.durum, self.hands, self.face = durum, hands, face
+    def __init__(self, durum, hands, face, mesh):
+        self.durum, self.hands, self.face, self.mesh = durum, hands, face, mesh
         self.onceki_zaman = time.monotonic()
         self.yuz_orani = None            # düzleştirilmiş yüz alanı / kare alanı
         self.el_merkezde = True
@@ -253,6 +257,8 @@ class KareIsleyici:
         d.fps = anlik_fps if d.fps == 0 else d.fps * 0.9 + anlik_fps * 0.1
 
         self._yuz(kare, rgb, w, h)
+        if d.debug:
+            self._yuz_hatlari(kare, rgb, w, h)
         self._el(kare, rgb, w, h)
         if d.debug:
             self._hud(kare)
@@ -269,13 +275,21 @@ class KareIsleyici:
             alan = (b.width * w) * (b.height * h)
             if alan > en_buyuk:
                 en_buyuk = alan
-            if self.durum.debug:
-                x, y = int(b.xmin * w), int(b.ymin * h)
-                cv2.rectangle(kare, (x, y), (x + int(b.width * w), y + int(b.height * h)),
-                              (255, 150, 0), 2)
         oran = en_buyuk / (w * h)
         self.yuz_orani = oran if self.yuz_orani is None else self.yuz_orani * 0.8 + oran * 0.2
         self.durum.yazi_olcegi = round(1.0 + max(0.0, min(0.7, (0.06 - self.yuz_orani) * 15)), 2)
+
+    # -- geliştirici modu: yüz ovaline elips oturt ------------------------------
+    def _yuz_hatlari(self, kare, rgb, w, h):
+        """Face Mesh'in yüz ovali noktalarına en küçük kareler ile elips oturtur."""
+        sonuc = self.mesh.process(rgb)
+        if not sonuc.multi_face_landmarks:
+            return
+        lm = sonuc.multi_face_landmarks[0].landmark
+        noktalar = np.array([(lm[i].x * w, lm[i].y * h) for i in YUZ_OVAL_NOKTALARI],
+                            dtype=np.float32)
+        elips = cv2.fitEllipse(noktalar)   # ((merkez), (eksenler), açı)
+        cv2.ellipse(kare, elips, (255, 170, 40), 2, cv2.LINE_AA)
 
     # -- el: kenar bölgelerinde kaydırma, işaret+baş parmak ile pinch --------
     def _el(self, kare, rgb, w, h):
