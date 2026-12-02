@@ -35,16 +35,11 @@
             Kameranızı açın ve ekranınıza dokunmadan yemek yapmanın keyfini çıkarın. Havada zarif bir el hareketiyle adımlar arasında gezinin.
         </p>
 
-        <!-- Dinamik Kategori Filtre Butonları -->
+        <!-- Kategori filtreleri (recipes.csv'den otomatik üretilir) -->
         <div class="flex flex-wrap justify-center gap-3">
-            <a href="/" class="px-5 py-2 rounded-full {% if secilen_kategori == 'Tümü' %}bg-emerald-500 text-white shadow-md shadow-emerald-500/20{% else %}bg-white text-slate-600 hover:text-emerald-600 border border-slate-200{% endif %} font-semibold text-sm transition-colors">Tümü</a>
-            <a href="/?kategori=Balık Tarifleri" class="px-5 py-2 rounded-full {% if secilen_kategori == 'Balık Tarifleri' %}bg-emerald-500 text-white shadow-md shadow-emerald-500/20{% else %}bg-white text-slate-600 hover:text-emerald-600 border border-slate-200{% endif %} font-medium text-sm transition-colors">Balık Tarifleri</a>
-            <a href="/?kategori=Hamur İşi" class="px-5 py-2 rounded-full {% if secilen_kategori == 'Hamur İşi' %}bg-emerald-500 text-white shadow-md shadow-emerald-500/20{% else %}bg-white text-slate-600 hover:text-emerald-600 border border-slate-200{% endif %} font-medium text-sm transition-colors">Hamur İşi</a>
-            <a href="/?kategori=Tavuk Tarifleri" class="px-5 py-2 rounded-full {% if secilen_kategori == 'Tavuk Tarifleri' %}bg-emerald-500 text-white shadow-md shadow-emerald-500/20{% else %}bg-white text-slate-600 hover:text-emerald-600 border border-slate-200{% endif %} font-medium text-sm transition-colors">Tavuk Tarifleri</a>
-            <a href="/?kategori=Börek Tarifleri" class="px-5 py-2 rounded-full {% if secilen_kategori == 'Börek Tarifleri' %}bg-emerald-500 text-white shadow-md shadow-emerald-500/20{% else %}bg-white text-slate-600 hover:text-emerald-600 border border-slate-200{% endif %} font-medium text-sm transition-colors">Börek Tarifleri</a>
-            <a href="/?kategori=Tatlı Tarifleri" class="px-5 py-2 rounded-full {% if secilen_kategori == 'Tatlı Tarifleri' %}bg-emerald-500 text-white shadow-md shadow-emerald-500/20{% else %}bg-white text-slate-600 hover:text-emerald-600 border border-slate-200{% endif %} font-medium text-sm transition-colors">Tatlı Tarifleri</a>
-            <a href="/?kategori=Salata Tarifleri" class="px-5 py-2 rounded-full {% if secilen_kategori == 'Salata Tarifleri' %}bg-emerald-500 text-white shadow-md shadow-emerald-500/20{% else %}bg-white text-slate-600 hover:text-emerald-600 border border-slate-200{% endif %} font-medium text-sm transition-colors">Salata Tarifleri</a>
-            <a href="/?kategori=Kahvaltılık" class="px-5 py-2 rounded-full {% if secilen_kategori == 'Kahvaltılık' %}bg-emerald-500 text-white shadow-md shadow-emerald-500/20{% else %}bg-white text-slate-600 hover:text-emerald-600 border border-slate-200{% endif %} font-medium text-sm transition-colors">Kahvaltılık</a>
+            {% for k in ['Tümü'] + kategoriler %}
+            <a href="{{ '/' if k == 'Tümü' else url_for('index', kategori=k) }}" class="px-5 py-2 rounded-full font-semibold text-sm transition-colors {% if secilen_kategori == k %}bg-emerald-500 text-white shadow-md shadow-emerald-500/20{% else %}bg-white text-slate-600 hover:text-emerald-600 border border-slate-200{% endif %}">{{ k }}</a>
+            {% endfor %}
         </div>
     </header>
 
@@ -65,7 +60,7 @@
                 <div>
                     <!-- Resim Alanı -->
                     <div class="relative w-full h-48 rounded-2xl bg-slate-100 mb-4 flex items-center justify-center overflow-hidden group">
-                        <img src="{{ t['gorsel_url'] }}" alt="{{ t['tarif_adi'] }}" class="w-full h-full object-cover transition-transform duration-500 group-hover:scale-110">
+                        <img src="{{ t['gorsel_url'] }}" alt="{{ t['tarif_adi'] }}" loading="lazy" onerror="this.style.display='none'" class="w-full h-full object-cover transition-transform duration-500 group-hover:scale-110">
                         
                         <div class="absolute top-3 left-3 bg-white/90 backdrop-blur-sm px-3 py-1 rounded-lg">
                             <span class="text-xs font-bold text-emerald-600">{{ t['kategori'] }}</span>
@@ -80,7 +75,7 @@
                         <div class="flex items-center gap-3 text-xs font-semibold text-slate-500 mb-2">
                             <span class="flex items-center gap-1 text-emerald-600"><span class="material-symbols-outlined text-[14px]">timer</span> {{ t['sure'] }} dk</span>
                             <span>•</span>
-                            <span>Optimum</span>
+                            <span>Pişirme {{ t['pisirme_suresi'] }} dk</span>
                         </div>
                         <h3 class="text-lg font-bold text-slate-900 mb-2 line-clamp-1">{{ t['tarif_adi'] }}</h3>
                         <p class="text-sm text-slate-500 line-clamp-2 mb-4">{{ t['ozet'] }}</p>
@@ -88,8 +83,7 @@
                 </div>
 
                 <div class="px-2 pb-2">
-                    <!-- Orijinal indeks korunarak kamera moduna yönlendirilir -->
-                    <a href="{{ url_for('kamera', tarif_id=t['orijinal_index']) }}" class="w-full py-3 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white font-semibold flex items-center justify-center gap-2 transition-colors">
+                    <a href="{{ url_for('kamera_sayfasi', tarif_id=t['id']) }}" class="w-full py-3 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white font-semibold flex items-center justify-center gap-2 transition-colors">
                         <span>Tarife Başla (Kamera Modu)</span>
                         <span class="material-symbols-outlined text-[18px]">videocam</span>
                     </a>

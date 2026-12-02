@@ -1,250 +1,418 @@
-from flask import Flask, render_template, Response, jsonify, request
-import cv2
-import pandas as pd
-import ast
-import mediapipe as mp
-import time
+"""HandsFree-Cook: kamerayla el hareketleriyle kontrol edilen tarif asistanı."""
+import json
 import math
-import numpy as np
+import os
+import sys
+import threading
+import time
 from collections import deque
 
-app = Flask(__name__)
+import cv2
+import mediapipe as mp
+import numpy as np
+import pandas as pd
+from flask import Flask, Response, abort, jsonify, render_template, request
 
-# CSV Okuma
-try:
-    df = pd.read_csv("recipes.csv")
-except:
-    print("HATA: 'recipes.csv' bulunamadı!")
-    exit()
+# ---------------------------------------------------------------------------
+# Ayarlar
+# ---------------------------------------------------------------------------
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+TARIF_DOSYASI = os.path.join(BASE_DIR, "recipes.csv")
 
-secili_tarif_index = 0
-guncel_adim = 0
-el_merkezde = True
+KAMERA_INDEX = int(os.environ.get("KAMERA_INDEX", 0))
+KARE_GENISLIK, KARE_YUKSEKLIK = 960, 540
+JPEG_KALITESI = 80
+BOSTA_ZAMAN_ASIMI = 5.0       # sn: izleyen yoksa kamera kapanır
 
-# Debug ve Durum Değişkenleri
-debug_modu_aktif = False
-yuz_alani_ortalama = 0.0
-yazi_olcegi = 1.0
-
-# Zamanlayıcı Durumu ve Pinch Kilit Mekanizması
-zamanlayici_calisiyor = False
-pinch_kilitli = False
+SOL_SINIR, SAG_SINIR = 0.20, 0.80   # kaydırma bölgeleri (kare genişliğine oran)
+PINCH_AC, PINCH_BIRAK = 0.25, 0.45  # el boyuna oranla; histerezis için iki eşik
+YUZ_MIN_GUVEN = 0.7
+EL_MIN_GUVEN = 0.7
 
 mp_hands = mp.solutions.hands
-hands = mp_hands.Hands(max_num_hands=1, min_detection_confidence=0.7)
-mp_face_detection = mp.solutions.face_detection
-face_detection = mp_face_detection.FaceDetection(min_detection_confidence=0.7)
+mp_face = mp.solutions.face_detection
 
-@app.route('/toggle_debug', methods=['POST'])
-def toggle_debug():
-    global debug_modu_aktif
-    debug_modu_aktif = not debug_modu_aktif
-    return jsonify({'debug_modu': debug_modu_aktif})
 
-@app.route('/')
-def index():
-    secilen_kategori = request.args.get('kategori', 'Tümü')
-    if secilen_kategori and secilen_kategori != 'Tümü':
-        filtrelenmis_df = df[df['kategori'] == secilen_kategori]
-    else:
-        filtrelenmis_df = df
-        
-    tarifler_listesi = []
-    for idx, row in filtrelenmis_df.iterrows():
-        t = row.to_dict()
-        t['orijinal_index'] = idx
-        tarifler_listesi.append(t)
-        
-    return render_template('index.html', tarifler=tarifler_listesi, secilen_kategori=secilen_kategori)
+# ---------------------------------------------------------------------------
+# Tarif verisi (açılışta bir kez okunur ve ayrıştırılır)
+# ---------------------------------------------------------------------------
+def tarifleri_yukle(yol):
+    if not os.path.exists(yol):
+        sys.exit(f"HATA: '{yol}' bulunamadı. Önce `python data_generator.py` çalıştırın.")
+    df = pd.read_csv(yol)
+    tarifler = []
+    for idx, row in df.iterrows():
+        sure = int(row["sure"])
+        pisirme = row.get("pisirme_suresi")
+        tarifler.append({
+            "id": int(idx),
+            "tarif_adi": str(row["tarif_adi"]),
+            "kategori": str(row["kategori"]),
+            "sure": sure,
+            "pisirme_suresi": int(pisirme) if pd.notna(pisirme) else sure,
+            "gorsel_url": str(row.get("gorsel_url", "")),
+            "ozet": str(row.get("ozet", "")),
+            "malzemeler": json.loads(row["malzemeler"]),
+            "adimlar": json.loads(row["adimlar"]),
+        })
+    return tarifler
 
-@app.route('/kamera/<int:tarif_id>')
-def kamera(tarif_id):
-    global secili_tarif_index, guncel_adim, zamanlayici_calisiyor
-    secili_tarif_index = tarif_id
-    guncel_adim = 0
-    zamanlayici_calisiyor = False
-    tarifler_listesi = df.to_dict('records')
-    return render_template('kamera.html', tarifler=tarifler_listesi)
 
-@app.route('/set_recipe/<int:index>')
-def set_recipe(index):
-    global secili_tarif_index, guncel_adim, zamanlayici_calisiyor
-    secili_tarif_index = index
-    guncel_adim = 0
-    zamanlayici_calisiyor = False
-    return get_status()
+TARIFLER = tarifleri_yukle(TARIF_DOSYASI)
+KATEGORILER = list(dict.fromkeys(t["kategori"] for t in TARIFLER))
 
-@app.route('/get_status')
-def get_status():
-    global yazi_olcegi, zamanlayici_calisiyor
-    tarif_row = df.iloc[secili_tarif_index]
-    tarif_adi = str(tarif_row['tarif_adi'])
-    tarif_suresi = int(tarif_row['sure'])
-    
-    # Pişirme süresi varsa al, yoksa genel hazırlık süresini kullan
-    if 'pisirme_suresi' in df.columns and pd.notna(tarif_row['pisirme_suresi']):
-        pisirme_suresi = int(tarif_row['pisirme_suresi'])
-    else:
-        pisirme_suresi = tarif_suresi
 
-    tarif_adimlari = ast.literal_eval(str(tarif_row['adimlar']))
-    malzemeler = ast.literal_eval(str(tarif_row['malzemeler']))
-    
-    return jsonify({
-        'secili_index': secili_tarif_index,
-        'tarif_adi': tarif_adi,
-        'sure': tarif_suresi,
-        'pisirme_suresi': pisirme_suresi,
-        'guncel_adim': guncel_adim,
-        'toplam_adim': len(tarif_adimlari),
-        'adim_metni': tarif_adimlari[guncel_adim],
-        'malzemeler': malzemeler,
-        'font_scale': yazi_olcegi,
-        'zamanlayici_calisiyor': zamanlayici_calisiyor
-    })
+# ---------------------------------------------------------------------------
+# Uygulama durumu (tek kamera = tek mutfak; kilit ile korunur)
+# ---------------------------------------------------------------------------
+class Durum:
+    def __init__(self):
+        self.kilit = threading.RLock()
+        self.debug = False
+        self.yazi_olcegi = 1.0
+        self.fps = 0.0
+        self.el_algilandi = False
+        self.kamera_ok = True
+        self.tarif_sec(0)
 
-def generate_frames():
-    global secili_tarif_index, guncel_adim, el_merkezde, yuz_alani_ortalama, yazi_olcegi, debug_modu_aktif, zamanlayici_calisiyor, pinch_kilitli
-    cap = cv2.VideoCapture(0)
-    
-    pTime = 0
-    hareket_kuyrugu = deque(maxlen=15)
-    
-    while True:
-        success, frame = cap.read()
-        if not success:
-            break
-            
-        frame = cv2.flip(frame, 1)
-        h, w, c = frame.shape
-        sol_sinir, sag_sinir = int(w * 0.20), int(w * 0.80)
-        
-        cTime = time.time()
-        fps = 1 / (cTime - pTime) if (cTime - pTime) > 0 else 0
-        pTime = cTime
-        
-        rgb_frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-        
-        # 1. YÜZ TESPİTİ
-        face_results = face_detection.process(rgb_frame)
-        en_buyuk_alan = 0
-        
-        if face_results.detections:
-            for detection in face_results.detections:
-                bboxC = detection.location_data.relative_bounding_box
-                fx, fy = int(bboxC.xmin * w), int(bboxC.ymin * h)
-                fw, fh = int(bboxC.width * w), int(bboxC.height * h)
-                alan = fw * fh
-                if alan > en_buyuk_alan:
-                    en_buyuk_alan = alan
-                if debug_modu_aktif:
-                    cv2.rectangle(frame, (fx, fy), (fx+fw, fy+fh), (255, 150, 0), 2)
+    # -- tarif / adım ------------------------------------------------------
+    @property
+    def tarif(self):
+        return TARIFLER[self.tarif_id]
 
-        if en_buyuk_alan > 0:
-            yuz_alani_ortalama = (yuz_alani_ortalama * 0.8) + (en_buyuk_alan * 0.2)
-        
-        toplam_piksel = w * h
-        yuz_orani = yuz_alani_ortalama / (toplam_piksel + 1)
-        if yuz_orani > 0:
-            hedef_olcek = 1.0 + max(0, min(0.7, (0.06 - yuz_orani) * 15))
-            yazi_olcegi = round(hedef_olcek, 2)
+    def tarif_sec(self, tarif_id):
+        with self.kilit:
+            self.tarif_id = tarif_id
+            self.adim = 0
+            self.zamanlayici_sifirla()
 
-        # 2. EL VE PINCH (TIKLAMA)
-        hand_results = hands.process(rgb_frame)
-        tarif_adimlari = ast.literal_eval(str(df.iloc[secili_tarif_index]['adimlar']))
-        
-        ileri_parliyor = False
-        geri_parliyor = False
-        mesafe = 0
-        isaret_x, isaret_y = 0, 0
-        
-        if hand_results.multi_hand_landmarks:
-            for hand_landmarks in hand_results.multi_hand_landmarks:
-                isaret_x = int(hand_landmarks.landmark[8].x * w)
-                isaret_y = int(hand_landmarks.landmark[8].y * h)
-                bas_x = int(hand_landmarks.landmark[4].x * w)
-                bas_y = int(hand_landmarks.landmark[4].y * h)
-                
-                mesafe = math.hypot(isaret_x - bas_x, isaret_y - bas_y)
-                
-                if mesafe < 30:
-                    if not pinch_kilitli:
-                        zamanlayici_calisiyor = not zamanlayici_calisiyor
-                        pinch_kilitli = True
-                else:
-                    pinch_kilitli = False
-                
-                if not debug_modu_aktif:
-                    renk = (0, 255, 0) if mesafe < 30 else (255, 255, 255)
-                    cv2.circle(frame, (isaret_x, isaret_y), 6, renk, -1)
-                
-                if debug_modu_aktif:
-                    hareket_kuyrugu.appendleft((isaret_x, isaret_y))
-                    for i in range(1, len(hareket_kuyrugu)):
-                        if hareket_kuyrugu[i - 1] is None or hareket_kuyrugu[i] is None:
-                            continue
-                        kalinlik = int(np.sqrt(36 / float(i + 1)))
-                        cv2.line(frame, hareket_kuyrugu[i - 1], hareket_kuyrugu[i], (0, 255, 255), kalinlik)
+    def ileri(self):
+        with self.kilit:
+            if self.adim < len(self.tarif["adimlar"]) - 1:
+                self.adim += 1
+                return True
+            return False
 
-                    cv2.circle(frame, (bas_x, bas_y), 6, (255, 0, 255), -1)
-                    cv2.circle(frame, (isaret_x, isaret_y), 6, (255, 0, 255), -1)
-                    cv2.line(frame, (bas_x, bas_y), (isaret_x, isaret_y), (255, 0, 255), 1)
-                    
-                    if mesafe < 30:
-                        merkez_x, merkez_y = (bas_x + isaret_x) // 2, (bas_y + isaret_y) // 2
-                        cv2.circle(frame, (merkez_x, merkez_y), 10, (0, 255, 0), cv2.FILLED)
+    def geri(self):
+        with self.kilit:
+            if self.adim > 0:
+                self.adim -= 1
+                return True
+            return False
 
-                if isaret_x > sag_sinir:
-                    ileri_parliyor = True
-                    if el_merkezde and guncel_adim < len(tarif_adimlari) - 1:
-                        guncel_adim += 1
-                        el_merkezde = False
-                elif isaret_x < sol_sinir:
-                    geri_parliyor = True
-                    if el_merkezde and guncel_adim > 0:
-                        guncel_adim -= 1
-                        el_merkezde = False
-                else:
-                    el_merkezde = True
+    # -- zamanlayıcı (sunucu tarafında; sayfa yenilense de kaybolmaz) -------
+    def zamanlayici_sifirla(self):
+        with self.kilit:
+            self._kalan = float(self.tarif["pisirme_suresi"] * 60)
+            self._bitis = None
+            self._bitti = False
+
+    def zamanlayici_degistir(self):
+        with self.kilit:
+            if self._bitis is not None:          # çalışıyor -> durdur
+                self._kalan = self._kalan_hesapla()
+                self._bitis = None
+                return
+            if self._kalan <= 0:                 # bitmişse baştan başla
+                self.zamanlayici_sifirla()
+            self._bitti = False
+            self._bitis = time.monotonic() + self._kalan
+
+    def _kalan_hesapla(self):
+        if self._bitis is None:
+            return self._kalan
+        kalan = self._bitis - time.monotonic()
+        if kalan <= 0:
+            self._kalan, self._bitis, self._bitti = 0.0, None, True
+            return 0.0
+        return kalan
+
+    # -- istemciye giden özet ----------------------------------------------
+    def ozet(self):
+        with self.kilit:
+            t = self.tarif
+            kalan = self._kalan_hesapla()
+            return {
+                "secili_index": self.tarif_id,
+                "tarif_adi": t["tarif_adi"],
+                "sure": t["sure"],
+                "pisirme_suresi": t["pisirme_suresi"],
+                "guncel_adim": self.adim,
+                "toplam_adim": len(t["adimlar"]),
+                "adim_metni": t["adimlar"][self.adim],
+                "malzemeler": t["malzemeler"],
+                "font_scale": self.yazi_olcegi,
+                "zamanlayici_calisiyor": self._bitis is not None,
+                "zamanlayici_kalan": math.ceil(kalan),
+                "zamanlayici_bitti": self._bitti,
+                "fps": round(self.fps),
+                "el_algilandi": self.el_algilandi,
+                "kamera_ok": self.kamera_ok,
+                "debug_modu": self.debug,
+            }
+
+
+durum = Durum()
+
+
+# ---------------------------------------------------------------------------
+# Kamera: tek bir arka plan iş parçacığı, tüm izleyiciler aynı kareyi paylaşır
+# ---------------------------------------------------------------------------
+class Kamera:
+    def __init__(self, durum):
+        self.durum = durum
+        self.kilit = threading.Lock()
+        self.kare_hazir = threading.Condition()
+        self.thread = None
+        self.son_istek = 0.0
+        self.son_jpeg = None
+        self.kare_no = 0
+
+    def _baslat(self):
+        with self.kilit:
+            if self.thread is None or not self.thread.is_alive():
+                self.thread = threading.Thread(target=self._dongu, daemon=True)
+                self.thread.start()
+
+    def kareler(self):
+        """/video_feed için MJPEG parçaları üretir."""
+        son_gorulen = -1
+        while True:
+            self.son_istek = time.monotonic()
+            self._baslat()
+            with self.kare_hazir:
+                self.kare_hazir.wait_for(lambda: self.kare_no != son_gorulen, timeout=1.0)
+                jpeg, son_gorulen = self.son_jpeg, self.kare_no
+            if jpeg is None:
+                continue
+            yield (b"--frame\r\nContent-Type: image/jpeg\r\n\r\n" + jpeg + b"\r\n")
+
+    def _yayinla(self, kare):
+        ok, buf = cv2.imencode(".jpg", kare, [cv2.IMWRITE_JPEG_QUALITY, JPEG_KALITESI])
+        if not ok:
+            return
+        with self.kare_hazir:
+            self.son_jpeg = buf.tobytes()
+            self.kare_no += 1
+            self.kare_hazir.notify_all()
+
+    def _hata_karesi(self, mesaj):
+        kare = np.zeros((KARE_YUKSEKLIK, KARE_GENISLIK, 3), np.uint8)
+        cv2.putText(kare, mesaj, (40, KARE_YUKSEKLIK // 2),
+                    cv2.FONT_HERSHEY_SIMPLEX, 1.0, (255, 255, 255), 2)
+        self._yayinla(kare)
+
+    def _dongu(self):
+        cap = cv2.VideoCapture(KAMERA_INDEX)
+        cap.set(cv2.CAP_PROP_FRAME_WIDTH, KARE_GENISLIK)
+        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, KARE_YUKSEKLIK)
+        try:
+            if not cap.isOpened():
+                self.durum.kamera_ok = False
+                self._hata_karesi("Kamera acilamadi")
+                time.sleep(2)
+                return
+            self.durum.kamera_ok = True
+            with mp_hands.Hands(max_num_hands=1, min_detection_confidence=EL_MIN_GUVEN) as hands, \
+                 mp_face.FaceDetection(min_detection_confidence=YUZ_MIN_GUVEN) as face:
+                isleyici = KareIsleyici(self.durum, hands, face)
+                while time.monotonic() - self.son_istek < BOSTA_ZAMAN_ASIMI:
+                    ok, kare = cap.read()
+                    if not ok:
+                        self.durum.kamera_ok = False
+                        self._hata_karesi("Kamera goruntusu alinamiyor")
+                        time.sleep(2)
+                        return
+                    self._yayinla(isleyici.isle(cv2.flip(kare, 1)))
+        finally:
+            cap.release()
+            self.durum.el_algilandi = False
+
+
+# ---------------------------------------------------------------------------
+# Kare işleme: yüz (yazı boyutu), el (kaydırma + pinch)
+# ---------------------------------------------------------------------------
+class KareIsleyici:
+    def __init__(self, durum, hands, face):
+        self.durum, self.hands, self.face = durum, hands, face
+        self.onceki_zaman = time.monotonic()
+        self.yuz_orani = None            # düzleştirilmiş yüz alanı / kare alanı
+        self.el_merkezde = True
+        self.pinch_kapali = False
+        self.pinch_orani = 0.0
+        self.iz = deque(maxlen=15)
+
+    def isle(self, kare):
+        d = self.durum
+        h, w = kare.shape[:2]
+        rgb = cv2.cvtColor(kare, cv2.COLOR_BGR2RGB)
+
+        simdi = time.monotonic()
+        anlik_fps = 1.0 / max(simdi - self.onceki_zaman, 1e-6)
+        self.onceki_zaman = simdi
+        d.fps = anlik_fps if d.fps == 0 else d.fps * 0.9 + anlik_fps * 0.1
+
+        self._yuz(kare, rgb, w, h)
+        self._el(kare, rgb, w, h)
+        if d.debug:
+            self._hud(kare)
+        return kare
+
+    # -- yüz: kullanıcı uzaklaştıkça yazıyı büyüt ----------------------------
+    def _yuz(self, kare, rgb, w, h):
+        sonuc = self.face.process(rgb)
+        if not sonuc.detections:
+            return
+        en_buyuk = 0
+        for det in sonuc.detections:
+            b = det.location_data.relative_bounding_box
+            alan = (b.width * w) * (b.height * h)
+            if alan > en_buyuk:
+                en_buyuk = alan
+            if self.durum.debug:
+                x, y = int(b.xmin * w), int(b.ymin * h)
+                cv2.rectangle(kare, (x, y), (x + int(b.width * w), y + int(b.height * h)),
+                              (255, 150, 0), 2)
+        oran = en_buyuk / (w * h)
+        self.yuz_orani = oran if self.yuz_orani is None else self.yuz_orani * 0.8 + oran * 0.2
+        self.durum.yazi_olcegi = round(1.0 + max(0.0, min(0.7, (0.06 - self.yuz_orani) * 15)), 2)
+
+    # -- el: kenar bölgelerinde kaydırma, işaret+baş parmak ile pinch --------
+    def _el(self, kare, rgb, w, h):
+        d = self.durum
+        sonuc = self.hands.process(rgb)
+        if not sonuc.multi_hand_landmarks:
+            d.el_algilandi = False
+            self.iz.clear()
+            self.pinch_kapali = False
+            return
+
+        d.el_algilandi = True
+        lm = sonuc.multi_hand_landmarks[0].landmark
+        px = lambda i: (int(lm[i].x * w), int(lm[i].y * h))
+        isaret, bas = px(8), px(4)
+        bilek, orta_taban = px(0), px(9)
+
+        # Eşik, el boyuna oranlı: kameraya yakın/uzak olunca da aynı çalışır.
+        el_boyu = max(math.dist(bilek, orta_taban), 1.0)
+        oran = math.dist(isaret, bas) / el_boyu
+        self.pinch_orani = oran
+        if not self.pinch_kapali and oran < PINCH_AC:
+            self.pinch_kapali = True
+            d.zamanlayici_degistir()
+        elif self.pinch_kapali and oran > PINCH_BIRAK:
+            self.pinch_kapali = False
+
+        sol, sag = int(w * SOL_SINIR), int(w * SAG_SINIR)
+        if isaret[0] > sag:
+            self._serit(kare, sag, w, (0, 255, 0))
+            if self.el_merkezde and d.ileri():
+                self.el_merkezde = False
+        elif isaret[0] < sol:
+            self._serit(kare, 0, sol, (0, 0, 255))
+            if self.el_merkezde and d.geri():
+                self.el_merkezde = False
         else:
-            hareket_kuyrugu.clear()
+            self.el_merkezde = True
 
-        overlay = frame.copy()
-        if geri_parliyor:
-            cv2.rectangle(overlay, (0, 0), (sol_sinir, h), (0, 0, 255), -1)
-            cv2.addWeighted(overlay, 0.2, frame, 0.8, 0, dst=frame)
-        if ileri_parliyor:
-            cv2.rectangle(overlay, (sag_sinir, 0), (w, h), (0, 255, 0), -1)
-            cv2.addWeighted(overlay, 0.2, frame, 0.8, 0, dst=frame)
+        if d.debug:
+            self.iz.appendleft(isaret)
+            for i in range(1, len(self.iz)):
+                cv2.line(kare, self.iz[i - 1], self.iz[i], (0, 255, 255),
+                         max(1, int(np.sqrt(36 / (i + 1)))))
+            cv2.line(kare, bas, isaret, (255, 0, 255), 1)
+            cv2.circle(kare, bas, 6, (255, 0, 255), -1)
+        cv2.circle(kare, isaret, 6, (0, 255, 0) if self.pinch_kapali else (255, 255, 255), -1)
 
-        # --- GELİŞTİRİLMİŞ & KÜÇÜLTÜLMÜŞ SOL ÜST HUD TABLOSU ---
-        if debug_modu_aktif:
-            hud_overlay = frame.copy()
-            # Ekranın sol üstüne fixed (10, 10) ve çok kompakt boyutlarda (170x105)
-            cv2.rectangle(hud_overlay, (10, 10), (180, 115), (0, 0, 0), -1)
-            cv2.addWeighted(hud_overlay, 0.5, frame, 0.5, 0, dst=frame)
-            
-            cv2.putText(frame, "DEV HUD", (15, 25), cv2.FONT_HERSHEY_SIMPLEX, 0.4, (0, 255, 255), 1)
-            cv2.putText(frame, f"FPS: {int(fps)}", (15, 40), cv2.FONT_HERSHEY_SIMPLEX, 0.35, (0, 255, 0), 1)
-            cv2.putText(frame, f"Timer: {'ON' if zamanlayici_calisiyor else 'OFF'}", (15, 53), cv2.FONT_HERSHEY_SIMPLEX, 0.35, (0, 255, 0), 1)
-            cv2.putText(frame, f"Font Scale: {yazi_olcegi}x", (15, 66), cv2.FONT_HERSHEY_SIMPLEX, 0.35, (0, 255, 0), 1)
-            
-            if hand_results.multi_hand_landmarks:
-                cv2.putText(frame, f"Hand: X:{isaret_x} Y:{isaret_y}", (15, 79), cv2.FONT_HERSHEY_SIMPLEX, 0.35, (0, 255, 0), 1)
-                cv2.putText(frame, f"Pinch: {int(mesafe)} px", (15, 92), cv2.FONT_HERSHEY_SIMPLEX, 0.35, (0, 255, 0), 1)
-            else:
-                cv2.putText(frame, "Hand: Not Detected", (15, 79), cv2.FONT_HERSHEY_SIMPLEX, 0.35, (0, 0, 255), 1)
-                cv2.putText(frame, "Pinch: N/A", (15, 92), cv2.FONT_HERSHEY_SIMPLEX, 0.35, (0, 0, 255), 1)
+    @staticmethod
+    def _serit(kare, x1, x2, renk, alfa=0.2):
+        bolge = kare[:, x1:x2]
+        cv2.addWeighted(np.full_like(bolge, renk), alfa, bolge, 1 - alfa, 0, dst=bolge)
 
-        ret, buffer = cv2.imencode('.jpg', frame)
-        frame = buffer.tobytes()
-        yield (b'--frame\r\n'
-               b'Content-Type: image/jpeg\r\n\r\n' + frame + b'\r\n')
+    def _hud(self, kare):
+        d = self.durum
+        bolge = kare[10:115, 10:190]
+        cv2.addWeighted(np.zeros_like(bolge), 0.5, bolge, 0.5, 0, dst=bolge)
+        satirlar = [
+            ("DEV HUD", (0, 255, 255)),
+            (f"FPS: {int(d.fps)}", (0, 255, 0)),
+            (f"Timer: {'ON' if d._bitis is not None else 'OFF'}", (0, 255, 0)),
+            (f"Font Scale: {d.yazi_olcegi}x", (0, 255, 0)),
+            (f"Pinch: {self.pinch_orani:.2f}" if d.el_algilandi else "Hand: Not Detected",
+             (0, 255, 0) if d.el_algilandi else (0, 0, 255)),
+        ]
+        for i, (metin, renk) in enumerate(satirlar):
+            cv2.putText(kare, metin, (15, 27 + i * 14), cv2.FONT_HERSHEY_SIMPLEX, 0.4, renk, 1)
 
-@app.route('/video_feed')
+
+kamera = Kamera(durum)
+
+
+# ---------------------------------------------------------------------------
+# Web arayüzü
+# ---------------------------------------------------------------------------
+app = Flask(__name__)
+
+
+@app.route("/")
+def index():
+    kategori = request.args.get("kategori", "Tümü")
+    if kategori not in KATEGORILER:
+        kategori = "Tümü"
+    liste = [t for t in TARIFLER if kategori == "Tümü" or t["kategori"] == kategori]
+    return render_template("index.html", tarifler=liste, kategoriler=KATEGORILER,
+                           secilen_kategori=kategori)
+
+
+@app.route("/kamera/<int:tarif_id>")
+def kamera_sayfasi(tarif_id):
+    if not 0 <= tarif_id < len(TARIFLER):
+        abort(404)
+    durum.tarif_sec(tarif_id)
+    return render_template("kamera.html")
+
+
+@app.route("/video_feed")
 def video_feed():
-    return Response(generate_frames(), mimetype='multipart/x-mixed-replace; boundary=frame')
+    return Response(kamera.kareler(), mimetype="multipart/x-mixed-replace; boundary=frame")
 
-if __name__ == '__main__':
-    print("🚀 HandsFree-Cook Web Sunucusu Çalışıyor: http://127.0.0.1:5000")
-    app.run(debug=True, port=5000)
+
+@app.route("/api/durum")
+def api_durum():
+    return jsonify(durum.ozet())
+
+
+# Jest yerine elle de kullanılabilsin diye aynı işlemler butonlara da açık.
+@app.post("/api/ileri")
+def api_ileri():
+    durum.ileri()
+    return jsonify(durum.ozet())
+
+
+@app.post("/api/geri")
+def api_geri():
+    durum.geri()
+    return jsonify(durum.ozet())
+
+
+@app.post("/api/zamanlayici")
+def api_zamanlayici():
+    durum.zamanlayici_degistir()
+    return jsonify(durum.ozet())
+
+
+@app.post("/api/zamanlayici/sifirla")
+def api_zamanlayici_sifirla():
+    durum.zamanlayici_sifirla()
+    return jsonify(durum.ozet())
+
+
+@app.post("/api/debug")
+def api_debug():
+    durum.debug = not durum.debug
+    return jsonify(durum.ozet())
+
+
+if __name__ == "__main__":
+    print("HandsFree-Cook çalışıyor: http://127.0.0.1:5000")
+    app.run(host="127.0.0.1", port=5000, debug=False, threaded=True)

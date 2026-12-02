@@ -9,14 +9,15 @@
     <style>
         @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
         body { font-family: 'Inter', sans-serif; }
+        @keyframes bitti { 50% { background-color: #dc2626; } }
+        .zaman-bitti { animation: bitti 0.8s infinite; color: #fff !important; }
     </style>
 </head>
 <body class="bg-slate-100 min-h-screen text-slate-800 flex overflow-hidden">
 
-    <!-- SOL YAN MENÜ (SIDEBAR) -->
+    <!-- SOL YAN MENÜ -->
     <aside class="w-80 bg-white border-r border-slate-200 p-6 flex flex-col justify-between shrink-0 shadow-sm z-10">
         <div>
-            <!-- Logo & Başlık -->
             <div class="flex items-center gap-3 mb-6">
                 <div class="w-10 h-10 rounded-xl bg-emerald-500 text-white flex items-center justify-center shadow-lg shadow-emerald-500/20">
                     <span class="material-symbols-outlined text-[24px]">skillet</span>
@@ -27,22 +28,20 @@
                 </div>
             </div>
 
-            <!-- Durum Göstergesi -->
-            <div class="bg-emerald-50/80 border border-emerald-200/60 rounded-xl p-3 mb-6 flex items-center justify-between">
+            <!-- Sensör durumu (gerçek değerler) -->
+            <div id="sensor-kutu" class="bg-emerald-50/80 border border-emerald-200/60 rounded-xl p-3 mb-6 flex items-center justify-between">
                 <div class="flex items-center gap-2">
-                    <span class="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-ping"></span>
-                    <span class="text-xs font-medium text-emerald-800">Temassız Sensör: Aktif</span>
+                    <span id="sensor-nokta" class="w-2.5 h-2.5 rounded-full bg-slate-400"></span>
+                    <span id="sensor-metin" class="text-xs font-medium text-emerald-800">Bağlanıyor...</span>
                 </div>
-                <span class="text-xs font-mono font-bold text-emerald-600 bg-white px-2 py-0.5 rounded shadow-xs">60 FPS</span>
+                <span id="fps-metin" class="text-xs font-mono font-bold text-emerald-600 bg-white px-2 py-0.5 rounded">-- FPS</span>
             </div>
 
-            <!-- Kataloğa Dön Butonu -->
             <a href="/" class="w-full bg-slate-50 hover:bg-slate-100 text-slate-700 font-medium py-3 px-4 rounded-xl border border-slate-200 transition-colors flex items-center gap-2 mb-6 text-sm">
                 <span class="material-symbols-outlined text-[18px]">arrow_back</span>
                 Tarif Kataloğuna Dön
             </a>
 
-            <!-- Malzemeler Listesi -->
             <div>
                 <h3 class="text-xs font-bold text-slate-400 tracking-wider mb-3 flex items-center gap-1.5">
                     <span class="material-symbols-outlined text-[16px]">format_list_bulleted</span>
@@ -54,180 +53,149 @@
             </div>
         </div>
 
-        <!-- Kontrol Rehberi -->
         <div class="bg-slate-50 border border-slate-200 rounded-xl p-4 text-xs text-slate-500 space-y-2">
             <p class="font-semibold text-slate-700">Kontrol Rehberi:</p>
-            <p>• <b>Sağa Kaydır:</b> Sonraki Adım</p>
-            <p>• <b>Sola Kaydır:</b> Önceki Adım</p>
-            <p>• <b>Pinch (Çimdik):</b> Zamanlayıcı Başlat/Durdur</p>
-            <p>• <b>Uzaklaş:</b> Yazıyı Büyütür</p>
+            <p>• <b>Eli sağa götür:</b> Sonraki adım</p>
+            <p>• <b>Eli sola götür:</b> Önceki adım</p>
+            <p>• <b>Pinch (çimdik):</b> Zamanlayıcıyı başlat/durdur</p>
+            <p>• <b>Uzaklaş:</b> Yazı büyür</p>
         </div>
     </aside>
 
-    <!-- ANA İÇERİK ALANI (KAMERA VE OVERLAY KARTI) -->
+    <!-- ANA ALAN -->
     <main class="flex-1 relative bg-slate-900 flex items-center justify-center overflow-hidden">
-        
-        <!-- Canlı Kamera Akışı Video Beslemesi -->
         <img src="/video_feed" class="w-full h-full object-cover" alt="Kamera Akışı">
 
-        <!-- ORTA ÜST BİLGİ KARTI -->
+        <!-- Adım kartı -->
         <div class="absolute top-8 left-1/2 -translate-x-1/2 w-full max-w-3xl bg-white/95 backdrop-blur-md rounded-2xl shadow-2xl overflow-hidden border border-slate-200/50 z-20">
             <div class="p-6">
-                <!-- Üst Bilgi Satırı -->
                 <div class="flex items-center gap-3 mb-4">
-                    <span id="adim-badge" class="bg-emerald-500 text-white px-3 py-1 rounded-full text-sm font-bold tracking-wide shadow-sm">
-                        ADIM 1 / ?
-                    </span>
-                    
-                    <!-- DİJİTAL MUTFAK ZAMANLAYICISI -->
+                    <span id="adim-badge" class="bg-emerald-500 text-white px-3 py-1 rounded-full text-sm font-bold tracking-wide shadow-sm">ADIM 1 / ?</span>
+
                     <div id="zamanlayici-kutu" class="flex items-center gap-2 bg-slate-900 text-emerald-400 px-3 py-1.5 rounded-lg font-mono text-sm shadow-sm">
-                        <span class="material-symbols-outlined text-[18px] animate-pulse">timer</span>
+                        <span class="material-symbols-outlined text-[18px]">timer</span>
                         <span id="zamanlayici-metin">00:00</span>
                         <span id="zamanlayici-durum" class="text-[10px] bg-slate-800 text-slate-400 px-1.5 py-0.5 rounded">PAUSED</span>
                     </div>
 
-                    <h2 id="tarif-baslik" class="text-slate-600 font-medium flex items-center gap-2 ml-auto">
-                        <span class="material-symbols-outlined text-[18px] text-emerald-600">skillet</span> Yükleniyor...
-                    </h2>
+                    <h2 id="tarif-baslik" class="text-slate-600 font-medium flex items-center gap-2 ml-auto"></h2>
                 </div>
-                
-                <!-- Tarif Adımı Metni -->
+
                 <div class="min-h-[80px] flex items-center">
-                    <p id="adim-metin" class="text-xl text-slate-800 font-semibold leading-relaxed origin-left">
-                        Sistem Hazırlanıyor...
+                    <p id="adim-metin" class="text-xl text-slate-800 font-semibold leading-relaxed origin-left transition-[font-size] duration-300">
+                        Sistem hazırlanıyor...
                     </p>
                 </div>
             </div>
-            
-            <!-- İlerleme Çubuğu -->
             <div class="w-full bg-slate-100 h-2">
                 <div id="progress-bar" class="bg-emerald-500 h-full transition-all duration-500 ease-out w-0"></div>
             </div>
         </div>
 
-        <!-- GELİŞTİRİCİ MODU BUTONU -->
-        <button id="debugBtn" onclick="toggleDebug()" class="fixed bottom-6 right-6 z-50 bg-slate-800 text-emerald-400 px-4 py-2 rounded-xl font-mono text-sm border border-emerald-500/30 hover:bg-slate-700 transition-colors shadow-lg flex items-center gap-2">
-            <span class="material-symbols-outlined text-[18px]">bug_report</span>
-            Geliştirici Modu: KAPALI
-        </button>
+        <!-- Elle kontrol (jest çalışmazsa yedek) -->
+        <div class="absolute bottom-6 left-1/2 -translate-x-1/2 z-30 flex items-center gap-3 bg-slate-800/90 backdrop-blur rounded-2xl p-2 border border-slate-600/50">
+            <button data-api="geri" class="px-4 py-2 rounded-xl text-white hover:bg-slate-700 flex items-center gap-1 text-sm" title="Önceki adım">
+                <span class="material-symbols-outlined text-[20px]">chevron_left</span> Geri
+            </button>
+            <button data-api="zamanlayici" class="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white flex items-center gap-1 text-sm" title="Zamanlayıcıyı başlat/durdur">
+                <span class="material-symbols-outlined text-[20px]">timer</span> Başlat/Durdur
+            </button>
+            <button data-api="zamanlayici/sifirla" class="px-3 py-2 rounded-xl text-white hover:bg-slate-700 text-sm" title="Zamanlayıcıyı sıfırla">
+                <span class="material-symbols-outlined text-[20px]">restart_alt</span>
+            </button>
+            <button data-api="ileri" class="px-4 py-2 rounded-xl text-white hover:bg-slate-700 flex items-center gap-1 text-sm" title="Sonraki adım">
+                İleri <span class="material-symbols-outlined text-[20px]">chevron_right</span>
+            </button>
+        </div>
 
+        <!-- Geliştirici modu -->
+        <button id="debugBtn" data-api="debug" class="fixed bottom-6 right-6 z-50 bg-slate-800 text-emerald-400 px-4 py-2 rounded-xl font-mono text-sm border border-emerald-500/30 hover:bg-slate-700 transition-colors shadow-lg flex items-center gap-2">
+            <span class="material-symbols-outlined text-[18px]">bug_report</span>
+            <span id="debugMetin">Geliştirici Modu: KAPALI</span>
+        </button>
     </main>
 
-    <!-- JAVASCRIPT KONTROL DÖNGÜSÜ -->
     <script>
-        let toplamSaniye = 0;
-        let mevcutSaniye = 0;
-        let timerInterval = null;
-        let sonZamanlayiciDurum = false;
-        let aktifTarifIndex = null;
+        const $ = (id) => document.getElementById(id);
+        let oncekiBitti = false;
 
-        function formatSure(saniye) {
-            let dk = Math.floor(saniye / 60);
-            let sk = saniye % 60;
-            return `${dk.toString().padStart(2, '0')}:${sk.toString().padStart(2, '0')}`;
-        }
+        const formatSure = (sn) =>
+            `${String(Math.floor(sn / 60)).padStart(2, '0')}:${String(sn % 60).padStart(2, '0')}`;
 
-        function guncelleUI(data) {
-            if (!data) return;
-
-            // 1. Üst Bilgiler
-            document.getElementById('tarif-baslik').innerHTML = `<span class="material-symbols-outlined text-[16px] text-emerald-600">skillet</span> ${data.tarif_adi}`;
-            document.getElementById('adim-badge').innerText = `ADIM ${data.guncel_adim + 1} / ${data.toplam_adim}`;
-            
-            // 2. Metin ve Büyüteç (Font Scale)
-            let adimElementi = document.getElementById('adim-metin');
-            adimElementi.innerText = data.adim_metni;
-            
-            if(data.font_scale) {
-                let yeniBoyut = 20 * data.font_scale;
-                adimElementi.style.fontSize = `${yeniBoyut}px`;
-                adimElementi.style.lineHeight = '1.4';
-                adimElementi.style.transition = 'font-size 0.3s ease-out';
-            }
-
-            // 3. Pişirme Süresine Göre Zamanlayıcı Kurulumu
-            let hedefSure = data.pisirme_suresi || data.sure;
-            
-            // Tarif değiştiyse veya ilk yüklemeyse zamanlayıcıyı yeni pişirme süresine kur
-            if (aktifTarifIndex !== data.secili_index) {
-                aktifTarifIndex = data.secili_index;
-                toplamSaniye = hedefSure * 60;
-                mevcutSaniye = toplamSaniye;
-                document.getElementById('zamanlayici-metin').innerText = formatSure(mevcutSaniye);
-            }
-
-            // 4. Pinch Harekatı ile Timer Kontrolü
-            if (data.zamanlayici_calisiyor !== sonZamanlayiciDurum) {
-                sonZamanlayiciDurum = data.zamanlayici_calisiyor;
-                const durumBadge = document.getElementById('zamanlayici-durum');
-                
-                if (data.zamanlayici_calisiyor) {
-                    durumBadge.innerText = 'RUNNING';
-                    durumBadge.className = 'text-[10px] bg-emerald-500/20 text-emerald-500 px-1.5 py-0.5 rounded font-bold';
-                    
-                    if (!timerInterval) {
-                        timerInterval = setInterval(() => {
-                            if (mevcutSaniye > 0) {
-                                mevcutSaniye--;
-                                document.getElementById('zamanlayici-metin').innerText = formatSure(mevcutSaniye);
-                            } else {
-                                clearInterval(timerInterval);
-                                timerInterval = null;
-                            }
-                        }, 1000);
-                    }
-                } else {
-                    durumBadge.innerText = 'PAUSED';
-                    durumBadge.className = 'text-[10px] bg-slate-800 text-slate-400 px-1.5 py-0.5 rounded';
-                    if (timerInterval) {
-                        clearInterval(timerInterval);
-                        timerInterval = null;
-                    }
-                }
-            }
-
-            // 5. İlerleme Çubuğu
-            let yuzde = ((data.guncel_adim + 1) / data.toplam_adim) * 100;
-            document.getElementById('progress-bar').style.width = yuzde + '%';
-
-            // 6. Malzemeler Listesi
-            if (data.malzemeler) {
-                let malzemeHTML = '';
-                data.malzemeler.forEach(m => {
-                    malzemeHTML += `<li class="flex items-start gap-2 border-b border-slate-200/60 pb-1.5 last:border-0 last:pb-0 text-slate-600 text-sm">
-                                   <span class="w-1.5 h-1.5 mt-1.5 rounded-full bg-emerald-400 shrink-0"></span>
-                                   <span>${m}</span>
-                                </li>`;
+        function bip() {
+            try {
+                const ctx = new (window.AudioContext || window.webkitAudioContext)();
+                [0, 0.35, 0.7].forEach((t) => {
+                    const o = ctx.createOscillator();
+                    o.frequency.value = 880;
+                    o.connect(ctx.destination);
+                    o.start(ctx.currentTime + t);
+                    o.stop(ctx.currentTime + t + 0.2);
                 });
-                document.getElementById('malzeme-listesi').innerHTML = malzemeHTML;
+            } catch (e) { /* ses izni yoksa sadece görsel uyarı */ }
+        }
+
+        function guncelleUI(d) {
+            // Başlık, adım, ilerleme
+            $('tarif-baslik').textContent = d.tarif_adi;
+            $('adim-badge').textContent = `ADIM ${d.guncel_adim + 1} / ${d.toplam_adim}`;
+            $('progress-bar').style.width = ((d.guncel_adim + 1) / d.toplam_adim) * 100 + '%';
+
+            const adim = $('adim-metin');
+            adim.textContent = d.adim_metni;
+            adim.style.fontSize = `${20 * d.font_scale}px`;
+            adim.style.lineHeight = '1.4';
+
+            // Zamanlayıcı (sunucudan gelir; sayfa yenilense de korunur)
+            $('zamanlayici-metin').textContent = formatSure(d.zamanlayici_kalan);
+            const durum = $('zamanlayici-durum');
+            durum.textContent = d.zamanlayici_bitti ? 'BİTTİ' : d.zamanlayici_calisiyor ? 'RUNNING' : 'PAUSED';
+            durum.className = 'text-[10px] px-1.5 py-0.5 rounded ' +
+                (d.zamanlayici_calisiyor ? 'bg-emerald-500/20 text-emerald-500 font-bold' : 'bg-slate-800 text-slate-400');
+            $('zamanlayici-kutu').classList.toggle('zaman-bitti', d.zamanlayici_bitti);
+            if (d.zamanlayici_bitti && !oncekiBitti) bip();
+            oncekiBitti = d.zamanlayici_bitti;
+
+            // Sensör durumu
+            $('fps-metin').textContent = `${d.fps} FPS`;
+            $('sensor-nokta').className = 'w-2.5 h-2.5 rounded-full ' +
+                (!d.kamera_ok ? 'bg-red-500' : d.el_algilandi ? 'bg-emerald-500 animate-ping' : 'bg-amber-400');
+            $('sensor-metin').textContent =
+                !d.kamera_ok ? 'Kamera bulunamadı' : d.el_algilandi ? 'El algılandı' : 'El bekleniyor';
+
+            // Malzemeler (yalnızca değiştiğinde yeniden çiz)
+            const anahtar = d.malzemeler.join('|');
+            if ($('malzeme-listesi').dataset.anahtar !== anahtar) {
+                $('malzeme-listesi').dataset.anahtar = anahtar;
+                $('malzeme-listesi').replaceChildren(...d.malzemeler.map((m) => {
+                    const li = document.createElement('li');
+                    li.className = 'flex items-start gap-2 border-b border-slate-200/60 pb-1.5 last:border-0 last:pb-0 text-slate-600 text-sm';
+                    li.innerHTML = '<span class="w-1.5 h-1.5 mt-1.5 rounded-full bg-emerald-400 shrink-0"></span><span></span>';
+                    li.lastChild.textContent = m;
+                    return li;
+                }));
+            }
+
+            // Geliştirici modu butonu
+            $('debugMetin').textContent = `Geliştirici Modu: ${d.debug_modu ? 'AÇIK' : 'KAPALI'}`;
+            $('debugBtn').classList.toggle('text-white', d.debug_modu);
+            $('debugBtn').classList.toggle('bg-emerald-900', d.debug_modu);
+        }
+
+        async function istek(yol, method = 'GET') {
+            try {
+                const r = await fetch('/api/' + yol, { method });
+                guncelleUI(await r.json());
+            } catch (e) {
+                $('sensor-metin').textContent = 'Sunucuya ulaşılamıyor';
             }
         }
 
-        function getDurum() {
-            fetch('/get_status')
-                .then(response => response.json())
-                .then(data => guncelleUI(data))
-                .catch(error => console.error("Veri çekme hatası:", error));
-        }
+        document.querySelectorAll('[data-api]').forEach((b) =>
+            b.addEventListener('click', () => istek(b.dataset.api, 'POST')));
 
-        setInterval(getDurum, 1000);
-
-        function toggleDebug() {
-            fetch('/toggle_debug', { method: 'POST' })
-            .then(response => response.json())
-            .then(data => {
-                const btn = document.getElementById('debugBtn');
-                if(data.debug_modu) {
-                    btn.innerHTML = `<span class="material-symbols-outlined text-[18px]">bug_report</span> Geliştirici Modu: AÇIK`;
-                    btn.classList.add('bg-emerald-900', 'border-emerald-400', 'text-white');
-                    btn.classList.remove('bg-slate-800', 'border-emerald-500/30', 'text-emerald-400');
-                } else {
-                    btn.innerHTML = `<span class="material-symbols-outlined text-[18px]">bug_report</span> Geliştirici Modu: KAPALI`;
-                    btn.classList.add('bg-slate-800', 'border-emerald-500/30', 'text-emerald-400');
-                    btn.classList.remove('bg-emerald-900', 'border-emerald-400', 'text-white');
-                }
-            });
-        }
+        istek('durum');
+        setInterval(() => istek('durum'), 500);
     </script>
 </body>
 </html>
