@@ -427,6 +427,27 @@ def api_debug():
     return jsonify(durum.ozet())
 
 
+def ngrok_tuneli_ac(port):
+    """NGROK_AUTHTOKEN tanımlıysa uygulamayı ngrok ile internete açar.
+
+    Token yoksa, paket kurulu değilse ya da bağlantı kurulamazsa sessizce
+    atlanır; uygulama yerel adreste çalışmaya devam eder.
+    """
+    if not os.environ.get("NGROK_AUTHTOKEN"):
+        return
+    try:
+        import ngrok
+        secenekler = {"authtoken_from_env": True}
+        if os.environ.get("NGROK_DOMAIN"):
+            secenekler["domain"] = os.environ["NGROK_DOMAIN"]
+        tunel = ngrok.forward(f"localhost:{port}", **secenekler)
+        print(f"Dış adres (ngrok): {tunel.url()}")
+    except Exception as hata:
+        print(f"ngrok açılamadı, yalnızca yerel adres kullanılıyor: {hata}")
+
+
 if __name__ == "__main__":
-    print("HandsFree-Cook çalışıyor: http://127.0.0.1:5000")
-    app.run(host="127.0.0.1", port=5000, debug=False, threaded=True)
+    PORT = 5000
+    ngrok_tuneli_ac(PORT)
+    print(f"HandsFree-Cook çalışıyor: http://127.0.0.1:{PORT}")
+    app.run(host="127.0.0.1", port=PORT, debug=False, threaded=True)

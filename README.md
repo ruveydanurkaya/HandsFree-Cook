@@ -28,6 +28,18 @@ python app.py
 Ardından http://127.0.0.1:5000 adresini açın ve kamera iznini verin.
 Birden fazla kamera varsa: `KAMERA_INDEX=1 python app.py`.
 
+### İnternete açmak (isteğe bağlı, ngrok)
+
+Uygulamayı telefondan ya da başka bir cihazdan açmak için [ngrok](https://ngrok.com) tüneli kullanılabilir. `NGROK_AUTHTOKEN` tanımlı değilse bu adım atlanır.
+
+```powershell
+$env:NGROK_AUTHTOKEN = "<ngrok-token>"
+$env:NGROK_DOMAIN = "<sabit-alan-adi>.ngrok-free.dev"   # isteğe bağlı
+python app.py
+```
+
+Konsolda dış adres yazdırılır. Kamera her zaman uygulamanın çalıştığı bilgisayarın kamerasıdır; adresi bilen herkes uygulamaya erişebilir.
+
 ## Tarif eklemek
 
 `data_generator.py` içindeki `veri` listesine tarif ekleyip çalıştırın; `recipes.csv` yeniden üretilir:
