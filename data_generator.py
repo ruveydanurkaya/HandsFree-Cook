@@ -1,5 +1,7 @@
-import pandas as pd
 import json
+import os
+
+import pandas as pd
 
 base_url = "https://yemekyarismasi.com"
 
@@ -257,5 +259,6 @@ veri = [
 ]
 
 df = pd.DataFrame(veri)
-df.to_csv('recipes.csv', index=False, encoding='utf-8')
+df.to_csv(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'recipes.csv'),
+          index=False, encoding='utf-8')
 print("recipes.csv başarıyla 'pisirme_suresi' sütunu eklenerek üretildi!")
